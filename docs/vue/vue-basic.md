@@ -197,7 +197,7 @@ slot（插槽）是 Vue 的**内容分发机制**。子组件用 `<slot>` 作为
 
 ### 为什么需要 nextTick
 
-Vue **异步更新 DOM**。数据连续修改多次时，Vue 不会每次都立刻重新渲染，而是把同一事件循环（Tick）内的所有变更放进一个异步更新队列并去重，等本轮同步代码执行完，再统一做一次虚拟 DOM 比对和真实 DOM 更新，避免重复渲染。
+Vue **异步批量更新 DOM**。数据连续修改多次时，Vue 不会每次都立刻重新渲染，而是把同一事件循环（Tick）内的所有变更放进一个异步更新队列并去重，等本轮同步代码执行完，再统一做一次虚拟 DOM 比对和真实 DOM 更新，避免重复渲染。
 
 因此修改数据后立刻读取 DOM，拿到的还是旧内容。
 
@@ -305,85 +305,22 @@ Vue 3 不再重写数组方法。它用 **`Proxy`** 代理整个数组，无论�
 
   
 
-  ## 22. Vue template 到 render 的过程
+## 22. Vue template 到 render 的过程
+Vue 的模板编译在打包构建时完成，核心流程为：**`template`（模板字符串）→ `AST`（抽象语法树）→ `render` 函数**，共分三步：
 
-  vue的模版编译过程主要如下：**template -> ast -> render函数**
+1. **解析（`parse`）：** 把 `template` 模板字符串解析成 **AST（抽象语法树）**——也就是用纯 JS 对象来描述整个页面的标签结构、属性和指令。
+2. **优化（`transform`）：** 遍历 AST，找出静态内容和动态内容并做性能优化（**Vue 3 性能提升的核心**）：
 
-  vue 在模版编译版本的码中会执行 compileToFunctions 将template转化为render函数：
+    - **静态提升：** 把不会变的纯静态节点提到 `render` 函数外面，避免每次重渲染都重复创建。
+        
+    - **动态标记：** 给会变的动态节点打上标签，后续更新时直接精准比对动态部分，跳过所有静态节点。_(注：Vue 2 仅能做到跳过整棵静态子树)_
+    
+3. **生成（`generate`）：** 遍历优化后的 AST ，拼接成 JS 代码字符串，通过 `new Function` 生成最终的 **`render` 函数**（运行时执行它就能生成虚拟 DOM）。
 
-  ```javascript
-  // 将模板编译为render函数
-  const { render, staticRenderFns } = compileToFunctions(template,options//省略}, this)
-  ```
 
-  CompileToFunctions中的主要逻辑如下∶
 
-  **（1）调用parse方法将template转化为ast（抽象语法树）**
 
-  ```javascript
-  constast = parse(template.trim(), options)
-  ```
 
-  * **parse的目标**：把tamplate转换为AST树，它是一种用 JavaScript对象的形式来描述整个模板。
-  * **解析过程**：利用正则表达式顺序解析模板，当解析到开始标签、闭合标签、文本的时候都会分别执行对应的 回调函数，来达到构造AST树的目的。
-
-  AST元素节点总共三种类型：type为1表示普通元素、2为表达式、3为纯文本
-
-  **（2）对静态节点做优化**
-
-  ```javascript
-  optimize(ast,options)
-  ```
-
-  这个过程主要分析出哪些是静态节点，给其打一个标记，为后续更新渲染可以直接跳过静态节点做优化
-
-  深度遍历AST，查看每个子树的节点元素是否为静态节点或者静态节点根。如果为静态节点，他们生成的DOM永远不会改变，这对运行时模板更新起到了极大的优化作用。
-
-  **（3）生成代码**
-
-  ```javascript
-  const code = generate(ast, options)
-  ```
-
-  generate将ast抽象语法树编译成 render字符串并将静态部分放到 staticRenderFns 中，最后通过 `new Function(`` render``)` 生成render函数。
-
-  ## 23. Vue data 中某一个属性的值发生改变后，视图会立即同步执行重新渲染吗？
-
-  不会立即同步执行重新渲染。Vue 实现响应式并不是数据发生变化之后 DOM 立即变化，而是按一定的策略进行 DOM 的更新。Vue 在更新 DOM 时是异步执行的。只要侦听到数据变化， Vue 将开启一个队列，并缓冲在同一事件循环中发生的所有数据变更。
-
-  如果同一个watcher被多次触发，只会被推入到队列中一次。这种在缓冲时去除重复数据对于避免不必要的计算和 DOM 操作是非常重要的。然后，在下一个的事件循环tick中，Vue 刷新队列并执行实际（已去重的）工作。
-
-  ## 24. 简述 mixin、extends 的覆盖逻辑
-
-  **（1）mixin 和 extends**
-
-  mixin 和 extends均是用于合并、拓展组件的，两者均通过 mergeOptions 方法实现合并。
-
-  * mixins 接收一个混入对象的数组，其中混入对象可以像正常的实例对象一样包含实例选项，这些选项会被合并到最终的选项中。Mixin 钩子按照传入顺序依次调用，并在调用组件自身的钩子之前被调用。
-  * extends 主要是为了便于扩展单文件组件，接收一个对象或构造函数。
-
-  ![1609518480272-8cb1af01-a4a8-4d54-91bb-5546aafac510.jpeg](../public/images/js/1609518480272-8cb1af01-a4a8-4d54-91bb-5546aafac510-929008.jpeg)
-
-  **（2）mergeOptions 的执行过程**
-
-  * 规范化选项（normalizeProps、normalizelnject、normalizeDirectives)
-  * 对未合并的选项，进行判断
-
-  ```javascript
-  if(!child._base) {
-      if(child.extends) {
-          parent = mergeOptions(parent, child.extends, vm)
-      }
-      if(child.mixins) {
-          for(let i = 0, l = child.mixins.length; i < l; i++){
-              parent = mergeOptions(parent, child.mixins[i], vm)
-          }
-      }
-  }
-  ```
-
-  * 合并处理。根据一个通用 Vue 实例所包含的选项进行分类逐一判断合并，如 props、data、 methods、watch、computed、生命周期等，将合并结果存储在新定义的 options 对象里。
-  * 返回合并结果 options。
 
   ## 25. 描述下Vue自定义指令
 

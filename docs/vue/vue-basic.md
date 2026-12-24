@@ -1,6 +1,6 @@
 ---
 title: Vue 基础
-description: Vue 基础知识点：Vue2 与 Vue3 的响应式原理、从 defineProperty 换成 Proxy 的原因、computed 与 watch、slot、v-if 与 v-show、keep-alive 和 $nextTick 原理。
+description: Vue 基础面试题：响应式原理与依赖收集、computed 与 watch、v-if 与 v-show、keep-alive、nextTick、v-model、key 与 diff 算法、自定义指令、组合式函数、性能优化和 SSR。
 date: 2026-10-13
 tags:
   - Vue
@@ -230,13 +230,15 @@ const msgRef = ref(null)
 const updateMessage = async () => {
   // 1. 修改数据（数据立即变化，但真实 DOM 尚未更新）
   message.value = '修改后的超长多行文本内容！'
-  console.log('更新前 DOM 文本：', msgRef.value.textContent) // '初始短文本'
+  // 输出：'初始短文本'
+  console.log('更新前 DOM 文本：', msgRef.value.textContent)
 
   // 2. 等待本轮 DOM 异步更新完成
   await nextTick()
 
   // 3. 拿到更新后的 DOM
-  console.log('更新后 DOM 文本：', msgRef.value.textContent) // '修改后的超长多行文本内容！'
+  // 输出：'修改后的超长多行文本内容！'
+  console.log('更新后 DOM 文本：', msgRef.value.textContent)
 }
 </script>
 ```
@@ -289,709 +291,360 @@ Vue 3 不再重写数组方法。它用 **`Proxy`** 代理整个数组，无论�
 **核心概念**
 
 - **SPA（单页应用）：** 只有一个主 HTML 页面，所有功能模块拆分为组件。页面跳转通过前端路由（`hash` 或 `history` 模式）动态切换组件，只做**局部更新**，不重新加载整个页面。
-    
 - **MPA（多页应用）：** 由多个独立的完整 HTML 页面组成。每次跳转都会向服务器请求新的 HTML，触发**整页刷新**并重新加载公共资源。
-    
 
 **核心区别对比**
 
-| **对比维度**        | **SPA（单页应用）**                                         | **MPA（多页应用）**                                      |
-| --------------- | ----------------------------------------------------- | -------------------------------------------------- |
-| **页面切换与体验**     | 前端路由局部切换，**无白屏、切换极快**，易实现平滑过渡动画                       | 整页刷新重新请求资源，**切换较慢**，弱网下易白屏闪烁                       |
-| **首屏加载速度**      | **较慢**（需先加载核心框架与首屏 JS 后才能渲染，需做路由懒加载等优化）               | **较快**（单页体积小，浏览器直接解析服务端返回的 HTML）                   |
-| **SEO（搜索引擎优化）** | **不友好**（内容靠 JS 动态生成，爬虫难抓取；需借助 **SSR 服务端渲染**如 Nuxt 解决） | **天生友好**（每个页面都有独立完整的 HTML 内容与 Meta 标签）             |
-| **数据传递与状态**     | 内存共享全局状态（如 **Pinia / Vuex**、路由传参），跨页通信极方便             | 页面刷新内存清空，必须依赖 **URL 参数、Cookie、LocalStorage** 或后端接口 |
-| **适用场景**        | 强交互、重体验的中后台管理系统、Web App                               | 注重 SEO 流量与内容展示的官网、资讯门户、电商首页                        |
+| 对比维度 | SPA（单页应用） | MPA（多页应用） |
+| --- | --- | --- |
+| 页面切换与体验 | 前端路由局部切换，**无白屏、切换极快**，易实现平滑过渡动画 | 整页刷新重新请求资源，**切换较慢**，弱网下易白屏闪烁 |
+| 首屏加载速度 | **较慢**（需先加载核心框架与首屏 JS 后才能渲染，需做路由懒加载等优化） | **较快**（单页体积小，浏览器直接解析服务端返回的 HTML） |
+| SEO（搜索引擎优化） | **不友好**（内容靠 JS 动态生成，爬虫难抓取；需借助 **SSR 服务端渲染**如 Nuxt 解决） | **天生友好**（每个页面都有独立完整的 HTML 内容与 Meta 标签） |
+| 数据传递与状态 | 内存共享全局状态（如 **Pinia / Vuex**、路由传参），跨页通信极方便 | 页面刷新内存清空，必须依赖 **URL 参数、Cookie、LocalStorage** 或后端接口 |
+| 适用场景 | 强交互、重体验的中后台管理系统、Web App | 注重 SEO 流量与内容展示的官网、资讯门户、电商首页 |
 
-  
+## 12. Vue template 到 render 的过程
 
-## 22. Vue template 到 render 的过程
 Vue 的模板编译在打包构建时完成，核心流程为：**`template`（模板字符串）→ `AST`（抽象语法树）→ `render` 函数**，共分三步：
 
 1. **解析（`parse`）：** 把 `template` 模板字符串解析成 **AST（抽象语法树）**——也就是用纯 JS 对象来描述整个页面的标签结构、属性和指令。
 2. **优化（`transform`）：** 遍历 AST，找出静态内容和动态内容并做性能优化（**Vue 3 性能提升的核心**）：
+   - **静态提升：** 把不会变的纯静态节点提到 `render` 函数外面，避免每次重渲染都重复创建。
+   - **动态标记：** 给会变的动态节点打上标签，后续更新时直接精准比对动态部分，跳过所有静态节点。（注：Vue 2 仅能做到跳过整棵静态子树）
+3. **生成（`generate`）：** 遍历优化后的 AST，拼接成 JS 代码字符串，通过 `new Function` 生成最终的 **`render` 函数**（运行时执行它就能生成虚拟 DOM）。
 
-    - **静态提升：** 把不会变的纯静态节点提到 `render` 函数外面，避免每次重渲染都重复创建。
-        
-    - **动态标记：** 给会变的动态节点打上标签，后续更新时直接精准比对动态部分，跳过所有静态节点。_(注：Vue 2 仅能做到跳过整棵静态子树)_
-    
-3. **生成（`generate`）：** 遍历优化后的 AST ，拼接成 JS 代码字符串，通过 `new Function` 生成最终的 **`render` 函数**（运行时执行它就能生成虚拟 DOM）。
+## 13. 子组件可以直接改变父组件的数据吗？
 
+**不可以。**
 
+Vue 遵循**单向数据流**原则，数据只能由父组件通过 `props` 向下传递给子组件。如果子组件直接修改 `prop`，Vue 会在控制台报警告，且修改会在父组件下次更新时被覆盖；哪怕传的是对象或数组（虽然能直接改内部属性且不报错），也会破坏数据流向，导致多个子组件同时篡改数据时极难排查 Bug。
 
+**正确做法是“子组件通知，父组件自己改”：** 最标准的是子组件通过 **`emit`** 触发自定义事件通知父组件修改（或者直接使用 **`v-model` / `defineModel()`** 语法糖，底层也是 `props` + `emit`）；如果是跨层级共享数据，则通过 **Pinia** 或 **`provide / inject`** 统一管理修改。
 
+## 14. Vue 是如何收集依赖的？
 
+**发布-订阅模式：**
 
-  ## 25. 描述下Vue自定义指令
+在“组件渲染、计算属性（`computed`）或侦听器（`watch`）”执行时，只要**读取**了某个响应式数据，Vue 就会把**当前正在执行的渲染函数（或回调）**记录到该数据的依赖列表中；等以后数据被**修改**时，再遍历该列表通知它们重新执行。
 
-  在 Vue2.0 中，代码复用和抽象的主要形式是组件。然而，有的情况下，你仍然需要对普通 DOM 元素进行底层操作，这时候就会用到自定义指令。
+- **Vue 3 的实现：** 基于 ES6 的 **`Proxy`**。组件渲染前，Vue 会用全局变量记录当前正在执行的副作用函数（`effect`）；渲染过程中读取属性会触发 `Proxy` 的 **`get` 拦截器**，调用 **`track()`** 将该函数存入该属性的依赖集合中；修改属性触发 **`set` 拦截器**时，调用 **`trigger()`** 取出集合中的所有函数重新执行。
+- **Vue 2 的实现：** 基于 **`Object.defineProperty`**。初始化时为每个属性创建一个 **`Dep`** 实例用于管理依赖；组件挂载渲染时实例化渲染 **`Watcher`** 并挂载到全局 `Dep.target` 上；渲染读取属性触发 **`getter`** 时，将 `Dep.target` 添加到该属性的 `Dep` 列表中；修改数据触发 **`setter`** 时，调用 `dep.notify()` 通知所有 `Watcher` 更新视图。
 
-  一般需要对DOM元素进行底层操作时使用，尽量只用来操作 DOM展示，不修改内部的值。当使用自定义指令直接修改 value 值时绑定v-model的值也不会同步更新；如必须修改可以在自定义指令中使用keydown事件，在vue组件中使用 change事件，回调中修改vue数据;
+## 15. 对 React 和 Vue 的理解，它们的异同
 
-  **（1）自定义指令基本内容**
+**相同点：** 两者均专注视图层核心库（路由与状态管理交给周边生态），采用**组件化开发、单向数据流、Virtual DOM** 驱动渲染，现代工程均基于 **Vite** 构建，且都拥有成熟的跨端（React Native / Uni-app）与全栈 SSR 方案（Next.js / Nuxt）。
 
-  * 全局定义：`Vue.directive("focus",{})`
+**核心不同点：**
 
-  * 局部定义：`directives:{focus:{}}`
+- **视图语法不同：** Vue 默认采用贴近 HTML 的**模板语法**与内置指令（支持 `v-model` 双向绑定语法糖），上手直观；React 推崇 **JSX**（All in JS），直接用原生 JavaScript 表达视图，复杂动态逻辑更灵活。
+- **响应式与更新机制不同：** Vue 采用**可变数据**，基于 **`Proxy`** 自动精确追踪依赖，配合编译期优化（如 PatchFlags 靶向更新）能精准更新变化节点；React 推崇**不可变数据**，状态变更后默认自顶向下重新渲染组件子树，需配合 `React.memo` 或 React Compiler 避免无效重渲染。
+- **组件执行与逻辑复用机制不同：** 两者现均通过 `useXxx` 函数（Vue 组合式函数 vs React Custom Hooks）复用逻辑，但 Vue 的 `setup` 仅在组件初始化时执行**一次**；而 React 函数组件每次状态更新都会**重新执行整个函数体**，因此 React Hooks 必须严格遵守顶层调用规则并手动管理闭包依赖。
 
-  * 钩子函数：指令定义对象提供钩子函数
+## 16. Vue 3 相比 Vue 2 有哪些主要变化？
 
-    ```
-    o bind：只调用一次，指令第一次绑定到元素时调用。在这里可以进行一次性的初始化设置。
+| 方面 | Vue 2 | Vue 3 |
+| --- | --- | --- |
+| 响应式 | `Object.defineProperty` | `Proxy`，支持 `Map` / `Set` |
+| 代码组织 | Options API | Composition API（Options API 仍可用） |
+| 模板编译 | 只标记整棵静态子树 | 静态提升 + PatchFlags 靶向更新 |
+| 根节点 | 只能有一个 | 支持多根节点（Fragment） |
+| 内置组件 | 无 | 新增 `Teleport`、`Suspense` |
+| TypeScript | 需借助装饰器 | 源码用 TS 重写，类型推导完善 |
+| 体积 | 全量引入 | 按需导入，支持 Tree Shaking |
+| 全局 API | `new Vue()`、`Vue.use()` | `createApp()`，配置挂在应用实例上 |
 
-    o inSerted：被绑定元素插入父节点时调用（仅保证父节点存在，但不一定已被插入文档中）。
+同时移除了一些 API：`$on` / `$off`（事件总线）、`$children`、`$set` / `$delete`、过滤器 `filters`、`$listeners`（并入 `$attrs`）。
 
-    o update：所在组件的VNode更新时调用，但是可能发生在其子VNode更新之前调用。指令的值可能发生了改变，也可能没有。但是可以通过比较更新前后的值来忽略不必要的模板更新。
+::: tip 提示
+Vue 2 已于 2023 年底停止维护，新项目直接使用 Vue 3 + Vite。
+:::
 
-    o ComponentUpdate：指令所在组件的 VNode及其子VNode全部更新后调用。
+## 17. Composition API 和 Options API 有什么区别？
 
-    o unbind：只调用一次，指令与元素解绑时调用。
-    ```
+**Options API** 按选项（`data`、`methods`、`computed`、`watch`）组织代码；**Composition API** 按**逻辑功能**组织代码，同一功能的状态、方法和侦听写在一起。
 
-  * 钩子函数参数
+| 对比项 | Options API | Composition API |
+| --- | --- | --- |
+| 代码组织 | 按选项类型拆分，同一功能分散在各处 | 按功能聚合，便于阅读和抽离 |
+| 逻辑复用 | mixin，来源不清、易命名冲突 | 组合式函数（`useXxx`） |
+| `this` | 依赖 `this` 访问实例 | 不依赖 `this` |
+| TypeScript | 类型推导较弱 | 普通变量和函数，推导完善 |
+| 打包体积 | 属性名无法压缩 | 变量名可被压缩，利于 Tree Shaking |
 
-    ```
-    o el：绑定元素
-    
-    o bing： 指令核心对象，描述指令全部信息属性
-    
-    o name
-    
-    o value
-    
-    o oldValue
-    
-    o expression
-    
-    o arg
-    
-    o modifers
-    
-    o vnode  虚拟节点
-    
-    o oldVnode：上一个虚拟节点（更新钩子函数中才有用）
-    ```
+```vue
+<script setup>
+import { ref, computed } from 'vue'
 
-  **（2）使用场景**
+// 同一功能的状态、计算属性和方法写在一起
+const count = ref(0)
+const double = computed(() => count.value * 2)
+const increment = () => count.value++
+</script>
+```
 
-  * 普通DOM元素进行底层操作的时候，可以使用自定义指令
-  * 自定义指令是用来操作DOM的。尽管Vue推崇数据驱动视图的理念，但并非所有情况都适合数据驱动。自定义指令就是一种有效的补充和扩展，不仅可用于定义任何的DOM操作，并且是可复用的。
+**结论**：小型组件两者皆可；**逻辑复杂、需要复用或使用 TS 时优先选 Composition API**。`ref`、`reactive`、`watchEffect` 等具体用法见「Vue 进阶知识点」。
 
-  **（3）使用案例**
+## 18. v-model 的原理是什么？
 
-  初级应用：
+`v-model` 是**语法糖**，本质是“绑定值 + 监听事件”。
 
-  * 鼠标聚焦
-  * 下拉菜单
-  * 相对时间转换
-  * 滚动动画
+### 用在原生表单元素上
 
-  高级应用：
+```vue
+<input v-model="text" />
+<!-- 等价于 -->
+<input :value="text" @input="text = $event.target.value" />
+```
 
-  * 自定义指令实现图片懒加载
-  * 自定义指令集成第三方插件
+不同元素绑定的属性和事件不同：文本框用 `value` + `input`，复选框和单选框用 `checked` + `change`，`select` 用 `value` + `change`。
 
+### 用在组件上（Vue 3）
 
+```vue
+<MyInput v-model="text" />
+<!-- 等价于 -->
+<MyInput
+  :modelValue="text"
+  @update:modelValue="val => (text = val)"
+/>
+```
 
-  ## 26. 子组件可以直接改变父组件的数据吗？
+子组件接收 `modelValue` prop，修改时触发 `update:modelValue` 事件。Vue 3.4+ 可以直接用 **`defineModel()`** 简化，详见「Vue 进阶知识点」。
 
-  子组件不可以直接改变父组件的数据。这样做主要是为了维护父子组件的单向数据流。每次父级组件发生更新时，子组件中所有的 prop 都将会刷新为最新的值。如果这样做了，Vue 会在浏览器的控制台中发出警告。
+| 对比项 | Vue 2 | Vue 3 |
+| --- | --- | --- |
+| 默认 prop / 事件 | `value` / `input` | `modelValue` / `update:modelValue` |
+| 多个双向绑定 | 用 `.sync` 修饰符 | `v-model:title="title"`，可写多个 |
+| 自定义修饰符 | 不支持 | 支持，如 `v-model.capitalize` |
 
-  Vue提倡单向数据流，即父级 props 的更新会流向子组件，但是反过来则不行。这是为了防止意外的改变父组件状态，使得应用的数据流变得难以理解，导致数据流混乱。如果破坏了单向数据流，当应用复杂时，debug 的成本会非常高。
+## 19. v-if 和 v-for 哪个优先级更高？
 
-  **只能通过 `$emit` 派发一个自定义事件，父组件接收到后，由父组件修改。**
+- **Vue 2**：`v-for` 优先级更高。两者写在同一元素上时，每次渲染都会**先遍历整个列表再逐项判断**，浪费性能。
+- **Vue 3**：`v-if` 优先级更高。此时 `v-if` 拿不到 `v-for` 的循环变量，直接报错。
 
-  ## 27. Vue是如何收集依赖的？
+所以**无论哪个版本，都不要把两者写在同一个元素上**。
 
-  在初始化 Vue 的每个组件时，会对组件的 data 进行初始化，就会将由普通对象变成响应式对象，在这个过程中便会进行依赖收集的相关逻辑，如下所示∶
+- **按条件过滤列表项**：用 `computed` 先过滤，再遍历结果。
+- **整体控制列表是否显示**：把 `v-if` 移到外层元素或 `<template>` 上。
 
-  ```javascript
-  function defieneReactive (obj, key, val){
-    const dep = new Dep();
-    ...
-    Object.defineProperty(obj, key, {
-      ...
-      get: function reactiveGetter () {
-        if(Dep.target){
-          dep.depend();
-          ...
-        }
-        return val
-      }
-      ...
-    })
-  }
-  ```
+```vue
+<script setup>
+import { computed } from 'vue'
 
-  以上只保留了关键代码，主要就是 `const dep = new Dep()`实例化一个 Dep 的实例，然后在 get 函数中通过 `dep.depend()` 进行依赖收集。
+const props = defineProps({ users: Array })
+const activeUsers = computed(() => props.users.filter(u => u.isActive))
+</script>
 
-  **（1）Dep**
+<template>
+  <ul>
+    <li v-for="user in activeUsers" :key="user.id">{{ user.name }}</li>
+  </ul>
+</template>
+```
 
-  Dep是整个依赖收集的核心，其关键代码如下：
+## 20. key 的作用是什么？为什么不建议用 index 作为 key？
 
-  ```javascript
-  class Dep {
-    static target;
-    subs;
-  
-    constructor () {
-      ...
-      this.subs = [];
+`key` 是 VNode 的**唯一标识**，diff 时用来判断新旧节点是不是“同一个节点”（类型相同且 `key` 相同），从而决定**复用、移动还是重建**。
+
+### 两个作用
+
+1. **在 `v-for` 中高效更新列表**：没有 `key` 时，Vue 采用“就地复用”策略，按位置逐个打补丁。有了 `key`，Vue 能根据 `key` 找到对应的旧节点，只移动 DOM 而不是全部重新修改。
+2. **强制替换元素**：`key` 变化时，Vue 会销毁旧元素并创建新元素。常用于切换时重置组件状态，或配合 `<Transition>` 触发过渡动画。
+
+```vue
+<!-- userId 变化时，组件会被完整重建，内部状态全部重置 -->
+<UserProfile :key="userId" :id="userId" />
+```
+
+### 为什么不建议用 index
+
+用 `index` 作 `key`，列表**插入、删除或排序**后，同一个数据项的 `key` 会变化，导致：
+
+- **性能浪费**：本可移动复用的节点，变成逐个修改内容。
+- **状态错乱**：如果列表项包含输入框或有内部状态的子组件，状态会“错位”到别的数据项上。
+
+::: tip 提示
+只有列表是**纯静态展示、不会增删和排序**时，用 `index` 作 `key` 才没有问题。一般应使用数据的唯一 ID。
+:::
+
+## 21. 虚拟 DOM 是什么？为什么需要它？
+
+虚拟 DOM（Virtual DOM）就是**用普通 JS 对象描述真实 DOM 结构**。`render` 函数执行后返回的就是一棵虚拟 DOM 树（VNode 树）。
+
+```javascript
+// <div class="box"><span>hi</span></div> 对应的 VNode（简化）
+const vnode = {
+  type: 'div',
+  props: { class: 'box' },
+  children: [{ type: 'span', children: 'hi' }]
+}
+```
+
+数据变化时，Vue 生成新的 VNode 树，与旧树做 **diff** 比较，找出差异后**只把变化的部分更新到真实 DOM**。
+
+### 为什么需要虚拟 DOM
+
+1. **保证性能下限**：开发者不必手动优化 DOM 操作，框架会合并多次修改、只做必要的更新，在大多数场景下性能“足够好”。
+2. **声明式开发**：开发者只描述“状态对应什么样的视图”，不用关心如何操作 DOM。
+3. **跨平台**：VNode 只是 JS 对象，配合不同的渲染器可以渲染到浏览器、服务端（SSR）、小程序、Canvas 等平台。
+
+::: warning 注意
+虚拟 DOM **并不一定比直接操作 DOM 快**。它多了生成 VNode 和 diff 的开销，首次渲染大量节点时会比直接 `innerHTML` 慢；精心手写的 DOM 操作也总能更快。它的价值在于**用可接受的性能换取开发效率和可维护性**。
+:::
+
+## 22. Vue 的 diff 算法是怎样的？
+
+### 基本策略
+
+diff 只做**同层比较**，不跨层级移动节点，把传统树 diff 的 O(n³) 复杂度降到 **O(n)**：
+
+1. **比较节点本身**：类型或 `key` 不同，直接销毁旧节点、创建新节点。
+2. **同一节点则打补丁**（`patch`）：更新属性、事件、文本等。
+3. **比较子节点**：一方有子节点一方没有，直接新增或删除；双方都有子节点，进入核心的子节点 diff。
+
+### Vue 2：双端比较
+
+用**四个指针**分别指向新旧子节点列表的头和尾，依次尝试四种比较：旧头-新头、旧尾-新尾、旧头-新尾、旧尾-新头。都没命中时，再用 `key` 在旧列表中查找可复用的节点。
+
+### Vue 3：快速 diff
+
+1. **预处理**：先从头部、再从尾部，跳过相同的前缀和后缀节点。
+2. **处理剩余节点**：只剩新增或只剩删除时，直接挂载或卸载。
+3. **处理乱序部分**：建立 `key → 新索引` 的映射，找出可复用的旧节点；再求**最长递增子序列**，这部分节点不需要移动，只移动其余节点，使 DOM 移动次数最少。
+
+::: tip 提示
+Vue 3 还结合编译期的 PatchFlags 和 Block Tree，更新时**只比较动态节点**，跳过静态内容，这是它比 Vue 2 更快的关键。
+:::
+
+## 23. 如何编写自定义指令？
+
+当需要**直接操作 DOM** 并且要在多处复用时，可以封装成自定义指令，例如自动聚焦、权限控制、图片懒加载。
+
+### 生命周期钩子（Vue 3）
+
+`created`、`beforeMount`、`mounted`、`beforeUpdate`、`updated`、`beforeUnmount`、`unmounted`。与组件钩子同名，每个钩子接收 `el`（绑定的元素）和 `binding`（包含 `value`、`arg`、`modifiers` 等）。
+
+```vue
+<script setup>
+// 在 <script setup> 中，以 v 开头的驼峰变量可直接作为指令使用
+const vFocus = {
+  mounted: el => el.focus()
+}
+</script>
+
+<template>
+  <input v-focus />
+</template>
+```
+
+全局注册：
+
+```javascript
+// 按钮级权限控制：没有权限时移除元素
+app.directive('permission', {
+  mounted(el, binding) {
+    if (!userPermissions.includes(binding.value)) {
+      el.remove()
     }
-    addSub (sub) {
-      this.subs.push(sub)
-    }
-    removeSub (sub) {
-      remove(this.sub, sub)
-    }
-    depend () {
-      if(Dep.target){
-        Dep.target.addDep(this)
-      }
-    }
-    notify () {
-      const subs = this.subds.slice();
-      for(let i = 0;i < subs.length; i++){
-        subs[i].update()
-      }
-    }
   }
-  ```
+})
+```
 
-  Dep 是一个 class ，其中有一个关 键的静态属性 static，它指向了一个全局唯一 Watcher，保证了同一时间全局只有一个 watcher 被计算，另一个属性 subs 则是一个 Watcher 的数组，所以 Dep 实际上就是对 Watcher 的管理，再看看 Watcher 的相关代码∶
+::: warning 注意
+Vue 2 的指令钩子名称不同：`bind`、`inserted`、`update`、`componentUpdated`、`unbind`。
+:::
 
-  **（2）Watcher**
+## 24. mixin 和组合式函数有什么区别？
 
-  ```javascript
-  class Watcher {
-    getter;
-    ...
-    constructor (vm, expression){
-      ...
-      this.getter = expression;
-      this.get();
-    }
-    get () {
-      pushTarget(this);
-      value = this.getter.call(vm, vm)
-      ...
-      return value
-    }
-    addDep (dep){
-          ...
-      dep.addSub(this)
-    }
-    ...
+两者都用来**复用组件逻辑**。mixin 是 Vue 2 的方案，组合式函数（Composables）是 Vue 3 推荐的方案。
+
+mixin 把选项**合并**进组件：同名的 `data` 和方法以组件自身为准，生命周期钩子则合并成数组，**mixin 的钩子先于组件的钩子执行**。
+
+### mixin 的问题
+
+1. **来源不清**：组件用了多个 mixin 时，看不出某个属性来自哪里。
+2. **命名冲突**：多个 mixin 之间、mixin 与组件之间可能互相覆盖。
+3. **隐式依赖**：mixin 可能依赖组件里的某个属性，修改时容易出错。
+
+### 组合式函数
+
+```javascript
+// useMouse.js
+import { ref, onMounted, onUnmounted } from 'vue'
+
+export function useMouse() {
+  const x = ref(0)
+  const y = ref(0)
+  const update = e => {
+    x.value = e.pageX
+    y.value = e.pageY
   }
-  function pushTarget (_target) {
-    Dep.target = _target
-  }
-  ```
+  onMounted(() => window.addEventListener('mousemove', update))
+  onUnmounted(() => window.removeEventListener('mousemove', update))
+  return { x, y }
+}
+```
 
-  Watcher 是一个 class，它定义了一些方法，其中和依赖收集相关的主要有 get、addDep 等。
+```javascript
+// 组件中使用：来源清晰，还可以重命名避免冲突
+const { x: mouseX, y: mouseY } = useMouse()
+```
 
-  **（3）过程**
+| 对比项 | mixin | 组合式函数 |
+| --- | --- | --- |
+| 数据来源 | 不清晰 | 显式导入和解构，一目了然 |
+| 命名冲突 | 容易冲突 | 解构时可重命名 |
+| 传参 | 不支持 | 普通函数，可以传参 |
+| TypeScript | 支持差 | 支持好 |
 
-  在实例化 Vue 时，依赖收集的相关过程如下∶
+## 25. Vue 项目有哪些常见的性能优化手段？
 
-  初 始 化 状 态 initState ， 这 中 间 便 会 通 过 defineReactive 将数据变成响应式对象，其中的 getter 部分便是用来依赖收集的。
+这里关注**组件和渲染层面**；路由懒加载、异步组件、打包等加载层面的优化见「Vue 进阶知识点」。
 
-  初始化最终会走 mount 过程，其中会实例化 Watcher ，进入 Watcher 中，便会执行 this.get() 方法，
+### 减少不必要的渲染
 
-  ```javascript
-  updateComponent = () => {
-    vm._update(vm._render())
-  }
-  new Watcher(vm, updateComponent)
-  ```
+- **合理选择 `v-if` / `v-show`**：频繁切换用 `v-show`，很少切换用 `v-if`（见第 6 节）。
+- **列表使用唯一 `key`**，不把 `v-if` 和 `v-for` 写在同一元素上。
+- **用 `computed` 缓存计算结果**，避免在模板中调用复杂方法。
+- **`<KeepAlive>` 缓存组件**，避免反复创建和销毁（见第 7 节）。
+- **`v-once`**：只渲染一次的静态内容；**`v-memo`**：依赖不变时跳过整块子树的更新。
 
-  get 方法中的 pushTarget 实际上就是把 Dep.target 赋值为当前的 watcher。
+### 减少响应式开销
 
-  this.getter.call（vm，vm），这里的 getter 会执行 vm.\_render() 方法，在这个过程中便会触发数据对象的 getter。那么每个对象值的 getter 都持有一个 dep，在触发 getter 的时候会调用 dep.depend() 方法，也就会执行 Dep.target.addDep(this)。刚才 Dep.target 已经被赋值为 watcher，于是便会执行 addDep 方法，然后走到 dep.addSub() 方法，便将当前的 watcher 订阅到这个数据持有的 dep 的 subs 中，这个目的是为后续数据变化时候能通知到哪些 subs 做准备。所以在 vm.\_render() 过程中，会触发所有数据的 getter，这样便已经完成了一个依赖收集的过程。
+- 大型只读数据（如图表数据、长列表）用 **`shallowRef`** 或 **`markRaw`**，避免深层代理。
+- 拆分组件：让频繁变化的状态只影响一个小组件，而不是整个大组件重新渲染。
 
-  ## 28. 对 React 和 Vue 的理解，它们的异同
+### 处理大量数据和资源
 
-  **相似之处：**
+- **虚拟列表**：长列表只渲染可视区域内的节点，如 `vue-virtual-scroller`。
+- **图片懒加载**：使用原生 `loading="lazy"` 或 `IntersectionObserver`。
+- **防抖和节流**：处理输入、滚动、窗口缩放等高频事件。
 
-  * 都将注意力集中保持在核心库，而将其他功能如路由和全局状态管理交给相关的库；
-  * 都有自己的构建工具，能让你得到一个根据最佳实践设置的项目模板；
-  * 都使用了Virtual DOM（虚拟DOM）提高重绘性能；
-  * 都有props的概念，允许组件间的数据传递；
-  * 都鼓励组件化应用，将应用分拆成一个个功能明确的模块，提高复用性。
+### 及时清理副作用
 
-  **不同之处 ：**
+组件卸载时，在 `onUnmounted` 中清除定时器、取消全局事件监听和未完成的请求，防止内存泄漏。
 
-  **1）数据流**
+```javascript
+const timer = setInterval(refresh, 2000)
+onUnmounted(() => clearInterval(timer))
+```
 
-  Vue默认支持数据双向绑定，而React一直提倡单向数据流
+## 26. 对 SSR 的理解
 
-  **2）虚拟DOM**
+SSR（Server-Side Rendering，服务端渲染）是在**服务端把组件渲染成完整的 HTML 字符串**直接返回给浏览器，浏览器拿到后立即显示内容；随后客户端加载 JS，进行**激活（Hydration）**：给已有的 HTML 绑定事件、接管交互，使其变成可交互的 SPA。
 
-  Vue2.x开始引入"Virtual DOM"，消除了和React在这方面的差异，但是在具体的细节还是有各自的特点。
+**优点：**
 
-  * Vue宣称可以更快地计算出Virtual DOM的差异，这是由于它在渲染过程中，会跟踪每一个组件的依赖关系，不需要重新渲染整个组件树。
-  * 对于React而言，每当应用的状态被改变时，全部子组件都会重新渲染。当然，这可以通过 PureComponent/shouldComponentUpdate这个生命周期方法来进行控制，但Vue将此视为默认的优化。
+- **SEO 友好**：爬虫直接拿到完整内容。
+- **首屏更快**：不必等 JS 下载执行完才看到内容，白屏时间短。
 
-  **3）组件化**
+**缺点：**
 
-  React与Vue最大的不同是模板的编写。
+- **开发限制多**：服务端只执行 `setup`（以及 `beforeCreate` / `created`），**`onMounted` 等挂载相关钩子不会执行**；不能直接访问 `window`、`document` 等浏览器 API。
+- **服务器压力大**：每个请求都要在服务端渲染，需要 Node.js 运行环境，部署和缓存更复杂。
+- **激活不匹配**：服务端与客户端渲染结果不一致（如使用了随机数、当前时间）会导致 Hydration mismatch 警告。
 
-  * Vue鼓励写近似常规HTML的模板。写起来很接近标准 HTML元素，只是多了一些属性。
-  * React推荐你所有的模板通用JavaScript的语法扩展——JSX书写。
+**实践选择：**
 
-  具体来讲：React中render函数是支持闭包特性的，所以import的组件在render中可以直接调用。但是在Vue中，由于模板中使用的数据都必须挂在 this 上进行一次中转，所以 import 一个组件完了之后，还需要在 components 中再声明下。
-
-  **4）监听数据变化的实现原理不同**
-
-  * Vue 通过 getter/setter 以及一些函数的劫持，能精确知道数据变化，不需要特别的优化就能达到很好的性能
-  * React 默认是通过比较引用的方式进行的，如果不优化（PureComponent/shouldComponentUpdate）可能导致大量不必要的vDOM的重新渲染。这是因为 Vue 使用的是可变数据，而React更强调数据的不可变。
-
-  **5）高阶组件**
-
-  react可以通过高阶组件（HOC）来扩展，而Vue需要通过mixins来扩展。
-
-  高阶组件就是高阶函数，而React的组件本身就是纯粹的函数，所以高阶函数对React来说易如反掌。相反Vue.js使用HTML模板创建视图组件，这时模板无法有效的编译，因此Vue不能采用HOC来实现。
-
-  **6）构建工具**
-
-  两者都有自己的构建工具：
-
-  * React ==> Create React APP
-  * Vue ==> vue-cli
-
-  **7）跨平台**
-
-  * React ==> React Native
-  * Vue ==> Weex
-
-  ## 29. Vue的优点
-
-  * 轻量级框架：只关注视图层，是一个构建数据的视图集合，大小只有几十 `kb` ；
-  * 简单易学：国人开发，中文文档，不存在语言障碍 ，易于理解和学习；
-  * 双向数据绑定：保留了 `angular` 的特点，在数据操作方面更为简单；
-  * 组件化：保留了 `react` 的优点，实现了 `html` 的封装和重用，在构建单页面应用方面有着独特的优势；
-  * 视图，数据，结构分离：使数据的更改更为简单，不需要进行逻辑代码的修改，只需要操作数据就能完成相关操作；
-  * 虚拟DOM：`dom` 操作是非常耗费性能的，不再使用原生的 `dom` 操作节点，极大解放 `dom` 操作，但具体操作的还是 `dom` 不过是换了另一种方式；
-  * 运行速度更快：相比较于 `react` 而言，同样是操作虚拟 `dom`，就性能而言， `vue` 存在很大的优势。
-
-  ## 30. assets和static的区别
-
-  **相同点：** `assets` 和 `static` 两个都是存放静态资源文件。项目中所需要的资源文件图片，字体图标，样式文件等都可以放在这两个文件下，这是相同点
-
-  **不相同点：**`assets` 中存放的静态资源文件在项目打包时，也就是运行 `npm run build` 时会将 `assets` 中放置的静态资源文件进行打包上传，所谓打包简单点可以理解为压缩体积，代码格式化。而压缩后的静态资源文件最终也都会放置在 `static` 文件中跟着 `index.html` 一同上传至服务器。`static` 中放置的静态资源文件就不会要走打包压缩格式化等流程，而是直接进入打包好的目录，直接上传至服务器。因为避免了压缩直接进行上传，在打包时会提高一定的效率，但是 `static` 中的资源文件由于没有进行压缩等操作，所以文件的体积也就相对于 `assets` 中打包后的文件提交较大点。在服务器中就会占据更大的空间。
-
-  **建议：** 将项目中 `template`需要的样式文件js文件等都可以放置在 `assets` 中，走打包这一流程。减少体积。而项目中引入的第三方的资源文件如`iconfoont.css` 等文件可以放置在 `static` 中，因为这些引入的第三方文件已经经过处理，不再需要处理，直接上传。
-
-
-  ## 31. delete和Vue.delete删除数组的区别
-
-  * `delete` 只是被删除的元素变成了 `empty/undefined` 其他的元素的键值还是不变。
-  * `Vue.delete` 直接删除了数组 改变了数组的键值。
-
-  ## 32. vue如何监听对象或者数组某个属性的变化
-
-  当在项目中直接设置数组的某一项的值，或者直接设置对象的某个属性值，这个时候，你会发现页面并没有更新。这是因为Object.defineProperty()限制，监听不到变化。
-
-  解决方式：
-
-  * this.$set(你要改变的数组/对象，你要改变的位置/key，你要改成什么value)
-
-  ```javascript
-  this.$set(this.arr, 0, "OBKoro1"); // 改变数组
-  this.$set(this.obj, "c", "OBKoro1"); // 改变对象
-  ```
-
-  * 调用以下几个数组的方法
-
-  ```javascript
-  splice()、 push()、pop()、shift()、unshift()、sort()、reverse()
-  ```
-
-  vue源码里缓存了array的原型链，然后重写了这几个方法，触发这几个方法的时候会observer数据，意思是使用这些方法不用再进行额外的操作，视图自动进行更新。 推荐使用splice方法会比较好自定义,因为splice可以在数组的任何位置进行删除/添加操作
-
-  vm.`$set` 的实现原理是：
-
-  * 如果目标是数组，直接使用数组的 splice 方法触发相应式；
-  * 如果目标是对象，会先判读属性是否存在、对象是否是响应式，最终如果要对属性进行响应式处理，则是通过调用 defineReactive 方法进行响应式处理（ defineReactive 方法就是 Vue 在初始化对象时，给对象属性采用 Object.defineProperty 动态添加 getter 和 setter 的功能所调用的方法）
-
-  ## 33. 什么是 mixin ？
-
-  * Mixin 使我们能够为 Vue 组件编写可插拔和可重用的功能。
-  * 如果希望在多个组件之间重用一组组件选项，例如生命周期 hook、 方法等，则可以将其编写为 mixin，并在组件中简单的引用它。
-  * 然后将 mixin 的内容合并到组件中。如果你要在 mixin 中定义生命周期 hook，那么它在执行时将优化于组件自已的 hook。
-
-  ## 34. Vue模版编译原理
-
-  vue中的模板template无法被浏览器解析并渲染，因为这不属于浏览器的标准，不是正确的HTML语法，所有需要将template转化成一个JavaScript函数，这样浏览器就可以执行这一个函数并渲染出对应的HTML元素，就可以让视图跑起来了，这一个转化的过程，就成为模板编译。模板编译又分三个阶段，解析parse，优化optimize，生成generate，最终生成可执行函数render。
-
-  * **解析阶段**：使用大量的正则表达式对template字符串进行解析，将标签、指令、属性等转化为抽象语法树AST。
-  * **优化阶段**：遍历AST，找到其中的一些静态节点并进行标记，方便在页面重渲染的时候进行diff比较时，直接跳过这一些静态节点，优化runtime的性能。
-  * **生成阶段**：将最终的AST转化为render函数字符串。
-
-  ## 35. 对SSR的理解
-
-  SSR也就是服务端渲染，也就是将Vue在客户端把标签渲染成HTML的工作放在服务端完成，然后再把html直接返回给客户端
-
-  SSR的优势：
-
-  * 更好的SEO
-  * 首屏加载速度更快
-
-  SSR的缺点：
-
-  * 开发条件会受到限制，服务器端渲染只支持beforeCreate和created两个钩子；
-  * 当需要一些外部扩展库时需要特殊处理，服务端渲染应用程序也需要处于Node.js的运行环境；
-  * 更多的服务端负载。
-
-  ## 36. Vue的性能优化有哪些
-
-  **（1）编码阶段**
-
-  * 尽量减少data中的数据，data中的数据都会增加getter和setter，会收集对应的watcher
-  * v-if和v-for不能连用
-  * 如果需要使用v-for给每项元素绑定事件时使用事件代理
-  * SPA 页面采用keep-alive缓存组件
-  * 在更多的情况下，使用v-if替代v-show
-  * key保证唯一
-  * 使用路由懒加载、异步组件
-  * 防抖、节流
-  * 第三方模块按需导入
-  * 长列表滚动到可视区域动态加载
-  * 图片懒加载
-
-  **（2）SEO优化**
-
-  * 预渲染
-  * 服务端渲染SSR
-
-  **（3）打包优化**
-
-  * 压缩代码
-  * Tree Shaking/Scope Hoisting
-  * 使用cdn加载第三方模块
-  * 多线程打包happypack
-  * splitChunks抽离公共文件
-  * sourceMap优化
-
-  **（4）用户体验**
-
-  * 骨架屏
-  * PWA
-  * 还可以使用缓存(客户端缓存、服务端缓存)优化、服务端开启gzip压缩等。
-
-  ## 37. 对 SPA 单页面的理解，它的优缺点分别是什么？
-
-  SPA（ single-page application ）仅在 Web 页面初始化时加载相应的 HTML、JavaScript 和 CSS。一旦页面加载完成，SPA 不会因为用户的操作而进行页面的重新加载或跳转；取而代之的是利用路由机制实现 HTML 内容的变换，UI 与用户的交互，避免页面的重新加载。
-
-  **优点：**
-
-  * 用户体验好、快，内容的改变不需要重新加载整个页面，避免了不必要的跳转和重复渲染；
-  * 基于上面一点，SPA 相对对服务器压力小；
-  * 前后端职责分离，架构清晰，前端进行交互逻辑，后端负责数据处理；
-
-  **缺点：**
-
-  * 初次加载耗时多：为实现单页 Web 应用功能及显示效果，需要在加载页面的时候将 JavaScript、CSS 统一加载，部分页面按需加载；
-  * 前进后退路由管理：由于单页应用在一个页面中显示所有的内容，所以不能使用浏览器的前进后退功能，所有的页面切换需要自己建立堆栈管理；
-  * SEO 难度较大：由于所有的内容都在一个页面中动态替换显示，所以在 SEO 上其有着天然的弱势。
-
-  ## 38. template和jsx的有什么分别？
-
-  对于 runtime 来说，只需要保证组件存在 render 函数即可，而有了预编译之后，只需要保证构建过程中生成 render 函数就可以。在 webpack 中，使用`vue-loader`编译.vue文件，内部依赖的`vue-template-compiler`模块，在 webpack 构建过程中，将template预编译成 render 函数。与 react 类似，在添加了jsx的语法糖解析器`babel-plugin-transform-vue-jsx`之后，就可以直接手写render函数。
-
-  所以，template和jsx的都是render的一种表现形式，不同的是：JSX相对于template而言，具有更高的灵活性，在复杂的组件中，更具有优势，而 template 虽然显得有些呆滞。但是 template 在代码结构上更符合视图与逻辑分离的习惯，更简单、更直观、更好维护。
-
-  ## 39. vue初始化页面闪动问题
-
-  使用vue开发时，在vue初始化之前，由于div是不归vue管的，所以我们写的代码在还没有解析的情况下会容易出现花屏现象，看到类似于{{message}}的字样，虽然一般情况下这个时间很短暂，但是还是有必要让解决这个问题的。
-
-  首先：在css里加上以下代码：
-
-  ```javascript
-  [v-cloak] {
-      display: none;
-  }
-  ```
-
-  如果没有彻底解决问题，则在根元素加上`style="display: none;" :style="{display: 'block'}"`
-
-  ## 40. extend 有什么作用
-
-  这个 API 很少用到，作用是扩展组件生成一个构造器，通常会与 `$mount` 一起使用。
-
-  ```javascript
-  // 创建组件构造器
-  let Component = Vue.extend({
-    template: '<div>test</div>'
-  })
-  // 挂载到 #app 上
-  new Component().$mount('#app')
-  // 除了上面的方式，还可以用来扩展已有的组件
-  let SuperComponent = Vue.extend(Component)
-  new SuperComponent({
-      created() {
-          console.log(1)
-      }
-  })
-  new SuperComponent().$mount('#app')
-  ```
-
-  ## 42. **MVVM**的优缺点**? **
-
-  优点:
-
-  * 分离视图（View）和模型（Model），降低代码耦合，提⾼视图或者逻辑的重⽤性: ⽐如视图（View）可以独⽴于Model变化和修改，⼀个ViewModel可以绑定不同的"View"上，当View变化的时候Model不可以不变，当Model变化的时候View也可以不变。你可以把⼀些视图逻辑放在⼀个ViewModel⾥⾯，让很多view重⽤这段视图逻辑
-  * 提⾼可测试性: ViewModel的存在可以帮助开发者更好地编写测试代码
-  * ⾃动更新dom: 利⽤双向绑定,数据更新后视图⾃动更新,让开发者从繁琐的⼿动dom中解放
-
-  缺点:
-
-  * Bug很难被调试: 因为使⽤双向绑定的模式，当你看到界⾯异常了，有可能是你View的代码有Bug，也可能是Model的代码有问题。数据绑定使得⼀个位置的Bug被快速传递到别的位置，要定位原始出问题的地⽅就变得不那么容易了。另外，数据绑定的声明是指令式地写在View的模版当中的，这些内容是没办法去打断点debug的
-  * ⼀个⼤的模块中model也会很⼤，虽然使⽤⽅便了也很容易保证了数据的⼀致性，当时⻓期持有，不释放内存就造成了花费更多的内存
-  * 对于⼤型的图形应⽤程序，视图状态较多，ViewModel的构建和维护的成本都会⽐较⾼。
-
-  ## 43. **v-if和v-for哪个优先级更高？如果同时出现，应如何优化？**
-
-  v-for优先于v-if被解析，如果同时出现，每次渲染都会**先执行循环再判断条件**，无论如何循环都不可避免，浪费了性能。
-
-  
-
-  要避免出现这种情况，则在外层嵌套template，在这一层进行v-if判断，然后在内部进行v-for循环。如果条件出现在循环内部，可通过计算属性提前过滤掉那些不需要显示的项。
-
-  ## 44. 对Vue组件化的理解
-
-  1. 组件是独立和可复用的代码组织单元。组件系统是Vue核心特性之一，它使开发者使用小型、独立和通常可复用的组件构建大型应用；
-  2. 组件化开发能大幅提高应用开发效率、测试性、复用性等；
-  3. 组件使用按分类有：页面组件、业务组件、通用组件；
-  4. vue的组件是基于配置的，我们通常编写的组件是组件配置而非组件，框架后续会生成其构造函数，它们基于VueComponent，扩展于Vue；
-  5. vue中常见组件化技术有：属性prop，自定义事件，插槽等，它们主要用于组件通信、扩展等；6.合理的划分组件，有助于提升应用性能；
-  6. 组件应该是高内聚、低耦合的；
-  7. 遵循单向数据流的原则。
-
-  ## 45. 对vue设计原则的理解
-
-  1. **渐进式JavaScript框架**：与其它大型框架不同的是，Vue被设计为可以自底向上逐层应用。Vue的核心库只关注视图层，不仅易于上手，还便于与第三方库或既有项目整合。另一方面，当与现代化的工具链以及各种支持类库结合使用时，Vue也完全能够为复杂的单页应用提供驱动。
-  2. **易用性**：vue提供数据响应式、声明式模板语法和基于配置的组件系统等核心特性。这些使我们只需要关注应用的核心业务即可，只要会写js、html和css就能轻松编写vue应用。
-  3. **灵活性**：渐进式框架的最大优点就是灵活性，如果应用足够小，我们可能仅需要vue核心特性即可完成功能；随着应用规模不断扩大，我们才可能逐渐引入路由、状态管理、vue-cli等库和工具，不管是应用体积还是学习难度都是一个逐渐增加的平和曲线。
-  4. **高效性：**超快的虚拟DOM和diﬀ算法使我们的应用拥有最佳的性能表现。追求高效的过程还在继续，vue3中引入Proxy对数据响应式改进以及编译器中对于静态内容编译的改进都会让vue更加高效。
-
-  ## 46. 常见的Vue性能优化方法
-
-  1. 路由懒加载
-
-  ```vue
-  const router = new VueRouter({ routes: [
-    	{ path: '/foo', component: () => import('./Foo.vue') }
-    ]
-  })
-  ```
-
-  2. keep-alive缓存页面
-
-  ```vue
-  <template>
-    <div id="app">
-      <keep-alive>
-        <router-view/>
-      </keep-alive>
-    </div>
-  </template>
-  ```
-
-  3. 使用v-show复用DOM
-
-  ```vue
-  <template>
-    <div class="cell">
-       <!--这种情况用v-show复用DOM，比v-if效果好-->
-       <div v-show="value" class="on">
-          <Heavy :n="10000"/>
-       </div>
-       <section v-show="!value" class="off">
-          <Heavy :n="10000"/>
-       </section>
-    </div>
-  </template>
-  ```
-
-  4. v-for 遍历避免同时使用 v-if
-
-  ```vue
-  <template>
-    <ul>
-  		<li v-for="user in activeUsers" :key="user.id">
-  			{{ user.name }}
-  		</li>
-  	</ul>
-  </template>
-  
-  <script>
-  export default { 
-    computed: {
-  		activeUsers: function () {
-  			return this.users.filter(function (user) { 
-          return user.isActive
-        })
-  		}
-  	}
-  }
-  </script>
-  ```
-
-  5. 长列表性能优化
-
-  ```vue
-  // 如果列表是纯粹的数据展示，不会有任何改变，就不需要做响应化
-  export default { 
-  	data: () => ({
-  		users: []
-  	}),
-  	async created() {
-  		const users = await axios.get("/api/users"); 
-  		this.users = Object.freeze(users);
-  	}	
-  };
-  
-  // 如果是大数据长列表，可采用虚拟滚动，只渲染少部分区域的内容
-  <recycle-scroller class="items" :items="items" :item-size="24">
-  	<template v-slot="{ item }">
-   		<FetchItemView :item="item" @vote="voteItem(item)"/>
-    </template>
-  </recycle-scroller>
-  ```
-
-  6. 事件的销毁
-
-  Vue 组件销毁时，会自动解绑它的全部指令及事件监听器，但是仅限于组件本身的事件。
-
-  ```vue
-  created() {
-  	this.timer = setInterval(this.refresh, 2000)
-  },
-  beforeDestroy() { 
-  	clearInterval(this.timer)
-  }
-  ```
-
-  7. 图片懒加载
-
-  对于图片过多的页面，为了加速页面加载速度，所以很多时候我们需要将页面内未出现在可视区域内的图片先不做加载， 等到滚动到可视区域后再去加载。
-
-  ```vue
-  <img v-lazy="/static/img/1.png">
-  ```
-
-  8. 第三方插件按需引入
-
-  像element-ui这样的第三方组件库可以按需引入避免体积太大。
-
-  ```vue
-  import Vue from 'vue';
-  import { Button, Select } from 'element-ui';
-  
-  
-  Vue.use(Button) Vue.use(Select)
-  ```
-
-  9. 无状态的组件标记为函数式组件
-
-  ```vue
-  <template functional>
-  	<div class="cell">
-  		<div v-if="props.value" class="on"></div>
-  		<section v-else class="off"></section>
-  	</div>
-  </template>
-  
-  
-  <script>
-  	export default { props: ['value'] }
-  </script>
-  ```
-
-  10. 子组件分隔
-
-  ```vue
-  <template>
-  	<div>
-  		<ChildComp/>
-  	</div>
-  </template>
-  
-  <script>
-  	export default { 
-      components: {
-  			ChildComp: { 
-          methods: {
-  					heavy () { /* 耗时任务 */ }
-  				},
-  				render (h) {
-  					return h('div', this.heavy())
-  				}
-  			}
-  		}
-  	}
-  </script>
-  ```
-
-  11. 变量本地化
-
-  ```vue
-  <template>
-  	<div :style="{ opacity: start / 300 }">
-  		{{ result }}
-  	</div>
-  </template>
-  
-  <script>
-  import { heavy } from '@/utils'
-  
-  export default { 
-    props: ['start'], 
-    computed: {
-  		base () { 
-        return 42 
-      }, 
-      result () {
-  			const base = this.base // 不要频繁引用this.base
-  			let result = this.start
-  			for (let i = 0; i < 1000; i++) { 
-          result += heavy(base)
-  			}
-  			return result
-  		}
-  	}
-  }
-  </script>
-  ```
-
-  ## 47. v-model的实现原理
-
-  vue中v-model可以实现数据的双向绑定，但是为什么这个指令就可以实现数据的双向绑定呢？其实v-model是vue的一个语法糖。即利用v-model绑定数据后，既绑定了数据，又添加了一个input事件监听。
-
-  
-
-  实现原理：
-
-  * v-bind绑定响应数据
-  * 触发input事件并传递数据
-
-  示例：
-
-  ``` html
-  <input v-model="text"></input>
-  // 等价于：
-  <input :value="text" @input="text = $event.target.value"></input>
-  // 组件中使用：
-  <custom-input :value="text" @input="$event"></custom-input>
-  // 根据v-model原理模拟：
-  <input type="text" id="ipt1">
-  <input type="text" id="ipt2">
-  <script>
-      var ipt1=document.getElementById('ipt1');
-      var ipt2=document.getElementById('ipt2');
-      ipt1.addEventListener("input",function(){
-          ipt2.value=ipt1.value;
-      })
-  </script>
-  ```
+- 需要 SSR 时，直接使用框架 **Nuxt**，不必手动搭建。
+- 内容不常变化的站点（博客、文档），可以用 **SSG（静态站点生成）**：在构建时预渲染出 HTML，兼具 SEO 和部署简单的优点，例如 VitePress。
